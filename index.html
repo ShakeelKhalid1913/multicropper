@@ -62,7 +62,8 @@
 
     .font-display { font-family: 'Fredoka', sans-serif; }
 
-    .mode-tab[aria-selected="true"] {
+    .mode-tab[aria-selected="true"],
+    .place-mode-btn[aria-pressed="true"] {
       background: #0D9488;
       color: white;
       box-shadow: 0 4px 14px rgba(13, 148, 136, 0.35);
@@ -281,9 +282,70 @@
 
               <!-- Manual panel -->
               <div id="panelManual" role="tabpanel" class="mt-5 space-y-4 hidden">
-                <p class="text-sm text-brand-800/70 leading-relaxed">
+                <p id="manualHint" class="text-sm text-brand-800/70 leading-relaxed">
                   Drag on the image to draw crop boxes. Click a box to select it. Press Delete to remove.
                 </p>
+
+                <div>
+                  <p class="text-xs font-semibold uppercase tracking-wider text-brand-600 mb-2">Placement</p>
+                  <div role="group" aria-label="Manual placement mode" class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-brand-50">
+                    <button
+                      type="button"
+                      id="placeFreeBtn"
+                      class="place-mode-btn rounded-lg px-3 py-2 text-sm font-semibold text-brand-800 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                      aria-pressed="true"
+                    >
+                      Free draw
+                    </button>
+                    <button
+                      type="button"
+                      id="placeStampBtn"
+                      class="place-mode-btn rounded-lg px-3 py-2 text-sm font-semibold text-brand-800 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                      aria-pressed="false"
+                    >
+                      Fixed size
+                    </button>
+                  </div>
+                </div>
+
+                <div id="sampleSizeControls" class="space-y-3 opacity-50 pointer-events-none">
+                  <div class="grid grid-cols-2 gap-3">
+                    <div>
+                      <label for="sampleWidth" class="block text-sm font-semibold text-brand-900 mb-1.5">Width (px)</label>
+                      <input
+                        id="sampleWidth"
+                        type="number"
+                        min="8"
+                        max="20000"
+                        value="220"
+                        class="w-full rounded-xl border border-brand-200 bg-white px-3 py-2.5 text-sm text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-transparent"
+                      />
+                    </div>
+                    <div>
+                      <label for="sampleHeight" class="block text-sm font-semibold text-brand-900 mb-1.5">Height (px)</label>
+                      <input
+                        id="sampleHeight"
+                        type="number"
+                        min="8"
+                        max="20000"
+                        value="240"
+                        class="w-full rounded-xl border border-brand-200 bg-white px-3 py-2.5 text-sm text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-transparent"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    id="useSelectedSizeBtn"
+                    class="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-brand-200 bg-white px-3 py-2 text-sm font-semibold text-brand-800 hover:bg-brand-50 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:opacity-40 disabled:cursor-not-allowed"
+                    disabled
+                  >
+                    Use selected crop as size
+                  </button>
+                  <p class="text-xs text-brand-800/55 leading-relaxed">
+                    Click the image to place crops of this size. Drag existing boxes to move them.
+                  </p>
+                </div>
+
                 <div class="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -372,6 +434,7 @@
 
       const state = {
         mode: 'auto',
+        placeMode: 'free', // 'free' | 'stamp'
         image: null,
         naturalWidth: 0,
         naturalHeight: 0,
@@ -381,6 +444,7 @@
         activeCropId: null,
         drawing: null,
         dragging: null,
+        ghost: null, // { x, y, w, h } in natural coords for stamp preview
       };
 
       const els = {
@@ -403,6 +467,13 @@
         colsInput: document.getElementById('colsInput'),
         partsInput: document.getElementById('partsInput'),
         autoHint: document.getElementById('autoHint'),
+        manualHint: document.getElementById('manualHint'),
+        placeFreeBtn: document.getElementById('placeFreeBtn'),
+        placeStampBtn: document.getElementById('placeStampBtn'),
+        sampleSizeControls: document.getElementById('sampleSizeControls'),
+        sampleWidth: document.getElementById('sampleWidth'),
+        sampleHeight: document.getElementById('sampleHeight'),
+        useSelectedSizeBtn: document.getElementById('useSelectedSizeBtn'),
         clearCropsBtn: document.getElementById('clearCropsBtn'),
         undoCropBtn: document.getElementById('undoCropBtn'),
         cropList: document.getElementById('cropList'),
@@ -568,9 +639,15 @@
           );
         }
 
-        const all = drawingCrop && drawingCrop.w > 2 && drawingCrop.h > 2
-          ? [...crops, { ...drawingCrop, id: '_drawing', label: 'New' }]
-          : crops;
+        const extras = [];
+        if (drawingCrop && drawingCrop.w > 2 && drawingCrop.h > 2) {
+          extras.push({ ...drawingCrop, id: '_drawing', label: 'New' });
+        }
+        if (state.mode === 'manual' && state.placeMode === 'stamp' && state.ghost) {
+          extras.push({ ...state.ghost, id: '_ghost', label: 'Sample' });
+        }
+
+        const all = [...crops, ...extras];
 
         if (all.length) {
           // Dim the whole canvas, then punch holes so the real <img> shows through
@@ -593,16 +670,34 @@
             const dy = crop.y / sy;
             const dw = crop.w / sx;
             const dh = crop.h / sy;
-            const color = colorForIndex(i);
-            const isActive = crop.id === state.activeCropId || crop.id === '_drawing';
+            const isGhost = crop.id === '_ghost';
+            const isDrawing = crop.id === '_drawing';
+            const color = isGhost ? '#F97316' : colorForIndex(isDrawing || isGhost ? crops.length : i);
+            const isActive = crop.id === state.activeCropId || isDrawing || isGhost;
 
             ctx.strokeStyle = color;
             ctx.lineWidth = isActive ? 2.5 : 1.75;
-            ctx.setLineDash(crop.id === '_drawing' ? [6, 4] : []);
+            ctx.globalAlpha = isGhost ? 0.85 : 1;
+            ctx.setLineDash(isDrawing || isGhost ? [6, 4] : []);
             ctx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
             ctx.setLineDash([]);
+            ctx.globalAlpha = 1;
 
-            const label = String(i + 1);
+            if (isGhost) {
+              const sizeText = `${crop.w}×${crop.h}`;
+              ctx.font = '600 11px Nunito, sans-serif';
+              const tw = ctx.measureText(sizeText).width;
+              const padX = 5;
+              const bx = dx + 6;
+              const by = dy + 6;
+              ctx.fillStyle = 'rgba(249, 115, 22, 0.95)';
+              ctx.fillRect(bx, by, tw + padX * 2, 16);
+              ctx.fillStyle = '#fff';
+              ctx.fillText(sizeText, bx + padX, by + 12);
+              return;
+            }
+
+            const label = String(isDrawing ? crops.length + 1 : i + 1);
             ctx.font = '600 12px Nunito, sans-serif';
             const tw = ctx.measureText(label).width;
             const padX = 6;
@@ -822,6 +917,8 @@
 
           els.cropList.appendChild(chip);
         });
+
+        updateUseSelectedBtn();
       }
 
       function updateAutoHint() {
@@ -851,8 +948,62 @@
 
       function refreshManual() {
         renderCropList();
+        updateUseSelectedBtn();
         drawOverlay();
         renderPreviews();
+      }
+
+      function getSampleSize() {
+        const w = clamp(parseInt(els.sampleWidth.value, 10) || 0, 8, state.naturalWidth || 20000);
+        const h = clamp(parseInt(els.sampleHeight.value, 10) || 0, 8, state.naturalHeight || 20000);
+        return { w, h };
+      }
+
+      function stampRectAt(cx, cy) {
+        const { w, h } = getSampleSize();
+        const maxW = state.naturalWidth || w;
+        const maxH = state.naturalHeight || h;
+        const boxW = Math.min(w, maxW);
+        const boxH = Math.min(h, maxH);
+        // Center the sample on the pointer, then clamp inside the image.
+        const x = clamp(Math.round(cx - boxW / 2), 0, maxW - boxW);
+        const y = clamp(Math.round(cy - boxH / 2), 0, maxH - boxH);
+        return { x, y, w: boxW, h: boxH };
+      }
+
+      function updateManualHint() {
+        if (state.placeMode === 'stamp') {
+          const { w, h } = getSampleSize();
+          els.manualHint.textContent =
+            `Fixed size ${w}×${h}px — click to place, drag existing boxes to move. Press Delete to remove.`;
+        } else {
+          els.manualHint.textContent =
+            'Drag on the image to draw crop boxes. Click a box to select it. Press Delete to remove.';
+        }
+      }
+
+      function updateUseSelectedBtn() {
+        const hasSelection = Boolean(
+          state.activeCropId && state.manualCrops.some((c) => c.id === state.activeCropId)
+        );
+        els.useSelectedSizeBtn.disabled = !hasSelection;
+      }
+
+      function setPlaceMode(placeMode) {
+        state.placeMode = placeMode;
+        const isStamp = placeMode === 'stamp';
+        els.placeFreeBtn.setAttribute('aria-pressed', String(!isStamp));
+        els.placeStampBtn.setAttribute('aria-pressed', String(isStamp));
+        els.sampleSizeControls.classList.toggle('opacity-50', !isStamp);
+        els.sampleSizeControls.classList.toggle('pointer-events-none', !isStamp);
+        state.drawing = null;
+        if (!isStamp) state.ghost = null;
+        if (state.mode === 'manual') {
+          els.overlay.style.cursor = isStamp ? 'copy' : 'crosshair';
+        }
+        updateManualHint();
+        updateUseSelectedBtn();
+        drawOverlay();
       }
 
       function setMode(mode) {
@@ -863,10 +1014,17 @@
         els.panelAuto.classList.toggle('hidden', !isAuto);
         els.panelManual.classList.toggle('hidden', isAuto);
         els.overlay.classList.toggle('readonly', isAuto);
-        els.overlay.style.cursor = isAuto ? 'default' : 'crosshair';
+        state.ghost = null;
+        state.drawing = null;
 
-        if (isAuto) refreshAuto();
-        else refreshManual();
+        if (isAuto) {
+          els.overlay.style.cursor = 'default';
+          refreshAuto();
+        } else {
+          els.overlay.style.cursor = state.placeMode === 'stamp' ? 'copy' : 'crosshair';
+          updateManualHint();
+          refreshManual();
+        }
       }
 
       function loadImage(file) {
@@ -886,6 +1044,7 @@
           state.autoLabels = {};
           state.activeCropId = null;
           state.drawing = null;
+          state.ghost = null;
 
           els.sourceImage.src = url;
           els.uploadSection.classList.add('hidden');
@@ -914,6 +1073,7 @@
         state.autoLabels = {};
         state.activeCropId = null;
         state.drawing = null;
+        state.ghost = null;
         els.fileInput.value = '';
         els.workspace.classList.add('hidden');
         els.uploadSection.classList.remove('hidden');
@@ -978,7 +1138,33 @@
         if (state.image) renderPreviews();
       });
 
-      // Manual drawing
+      // Manual drawing / stamp placement
+      els.placeFreeBtn.addEventListener('click', () => setPlaceMode('free'));
+      els.placeStampBtn.addEventListener('click', () => setPlaceMode('stamp'));
+
+      [els.sampleWidth, els.sampleHeight].forEach((el) => {
+        el.addEventListener('input', () => {
+          updateManualHint();
+          if (state.ghost) {
+            const { x, y } = state.ghost;
+            // Keep ghost centered on previous center point.
+            const cx = x + state.ghost.w / 2;
+            const cy = y + state.ghost.h / 2;
+            state.ghost = stampRectAt(cx, cy);
+          }
+          drawOverlay();
+        });
+      });
+
+      els.useSelectedSizeBtn.addEventListener('click', () => {
+        const crop = state.manualCrops.find((c) => c.id === state.activeCropId);
+        if (!crop) return;
+        els.sampleWidth.value = String(crop.w);
+        els.sampleHeight.value = String(crop.h);
+        setPlaceMode('stamp');
+        setStatus(`Sample size set to ${crop.w}×${crop.h} — click to place more`);
+      });
+
       els.overlay.addEventListener('pointerdown', (e) => {
         if (state.mode !== 'manual' || !state.image) return;
         e.preventDefault();
@@ -988,11 +1174,32 @@
         const hit = hitTestCrop(x, y);
         if (hit && !e.shiftKey) {
           state.activeCropId = hit.id;
+          state.ghost = null;
           state.dragging = {
             id: hit.id,
             offsetX: x - hit.x,
             offsetY: y - hit.y,
           };
+          refreshManual();
+          return;
+        }
+
+        if (state.placeMode === 'stamp') {
+          const rect = stampRectAt(x, y);
+          if (rect.w < 8 || rect.h < 8) {
+            setStatus('Sample size is larger than the image.');
+            return;
+          }
+          const n = state.manualCrops.length + 1;
+          const crop = {
+            id: nextId(),
+            label: `Crop ${n}`,
+            ...rect,
+          };
+          state.manualCrops.push(crop);
+          state.activeCropId = crop.id;
+          state.ghost = stampRectAt(x, y);
+          setStatus(`Placed ${crop.label} (${crop.w}×${crop.h})`);
           refreshManual();
           return;
         }
@@ -1015,11 +1222,25 @@
           return;
         }
 
+        if (state.placeMode === 'stamp' && !state.drawing) {
+          const { x, y } = pointerToNatural(e);
+          state.ghost = stampRectAt(x, y);
+          drawOverlay();
+          return;
+        }
+
         if (!state.drawing) return;
         const { x, y } = pointerToNatural(e);
         state.drawing.curX = x;
         state.drawing.curY = y;
         drawOverlay();
+      });
+
+      els.overlay.addEventListener('pointerleave', () => {
+        if (state.placeMode === 'stamp' && !state.dragging) {
+          state.ghost = null;
+          drawOverlay();
+        }
       });
 
       function endPointer(e) {
