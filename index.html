@@ -1,0 +1,1156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MultiCropper — One image, many crops</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#F0FDFA',
+              100: '#CCFBF1',
+              200: '#99F6E4',
+              500: '#14B8A6',
+              600: '#0D9488',
+              700: '#0F766E',
+              800: '#115E59',
+              900: '#134E4A',
+            },
+            accent: {
+              500: '#F97316',
+              600: '#EA580C',
+            },
+          },
+          fontFamily: {
+            display: ['Fredoka', 'sans-serif'],
+            sans: ['Nunito', 'sans-serif'],
+          },
+          boxShadow: {
+            soft: '0 8px 30px rgba(13, 148, 136, 0.12)',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      --brand: #0D9488;
+      --accent: #F97316;
+      --text: #134E4A;
+      --bg: #F0FDFA;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: 'Nunito', sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(ellipse 80% 50% at 10% -10%, rgba(20, 184, 166, 0.18), transparent),
+        radial-gradient(ellipse 60% 40% at 100% 0%, rgba(249, 115, 22, 0.12), transparent),
+        linear-gradient(180deg, #F0FDFA 0%, #E6FFFA 40%, #F8FAFC 100%);
+      min-height: 100vh;
+    }
+
+    .font-display { font-family: 'Fredoka', sans-serif; }
+
+    .mode-tab[aria-selected="true"] {
+      background: #0D9488;
+      color: white;
+      box-shadow: 0 4px 14px rgba(13, 148, 136, 0.35);
+    }
+
+    .crop-canvas-wrap {
+      position: relative;
+      display: inline-block;
+      max-width: 100%;
+      line-height: 0;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 12px 40px rgba(19, 78, 74, 0.12);
+      background: #0f172a;
+    }
+
+    #sourceImage {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    #overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    #overlay.pan-mode { cursor: grab; }
+    #overlay.readonly { cursor: default; }
+
+    .crop-chip {
+      transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+    }
+
+    .crop-chip:hover { transform: translateY(-1px); }
+    .crop-chip.active {
+      border-color: #0D9488;
+      background: #CCFBF1;
+    }
+
+    .preview-thumb {
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .preview-thumb:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 24px rgba(13, 148, 136, 0.2);
+    }
+
+    .drop-zone.is-dragover {
+      border-color: #0D9488;
+      background: rgba(204, 251, 241, 0.7);
+    }
+
+    .fade-in {
+      animation: fadeIn 0.25s ease-out;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body class="antialiased">
+  <div class="min-h-screen px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
+    <header class="max-w-6xl mx-auto mb-8 sm:mb-10">
+      <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+        <div>
+          <p class="text-brand-600 font-semibold tracking-wide text-sm mb-1">Image utility</p>
+          <h1 class="font-display text-3xl sm:text-4xl font-semibold text-brand-900 tracking-tight">
+            MultiCropper
+          </h1>
+          <p class="mt-2 text-brand-800/70 max-w-xl text-base sm:text-lg">
+            Upload one image. Crop it into many — automatically in equal parts, or by drawing your own regions.
+          </p>
+        </div>
+        <button
+          id="resetBtn"
+          type="button"
+          class="hidden self-start sm:self-auto inline-flex items-center gap-2 rounded-xl border border-brand-200 bg-white/80 px-4 py-2.5 text-sm font-semibold text-brand-800 hover:bg-brand-50 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+        >
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5 9a7 7 0 0112.2-3.5M19 15a7 7 0 01-12.2 3.5" />
+          </svg>
+          New image
+        </button>
+      </div>
+    </header>
+
+    <main class="max-w-6xl mx-auto">
+      <!-- Upload -->
+      <section id="uploadSection" class="fade-in">
+        <label
+          for="fileInput"
+          id="dropZone"
+          class="drop-zone group flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed border-brand-300 bg-white/70 backdrop-blur-sm px-6 py-16 sm:py-20 cursor-pointer transition-colors duration-200 hover:border-brand-500 hover:bg-white/90 focus-within:ring-2 focus-within:ring-brand-600 focus-within:ring-offset-2"
+        >
+          <span class="flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-100 text-brand-600 transition-colors duration-200 group-hover:bg-brand-200">
+            <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+            </svg>
+          </span>
+          <span class="text-center">
+            <span class="block font-display text-xl font-medium text-brand-900">Drop an image here</span>
+            <span class="mt-1 block text-brand-800/60">or click to browse — PNG, JPG, WebP, GIF</span>
+          </span>
+          <input id="fileInput" type="file" accept="image/*" class="sr-only" />
+        </label>
+      </section>
+
+      <!-- Workspace -->
+      <section id="workspace" class="hidden fade-in space-y-6">
+        <!-- Mode tabs -->
+        <div class="flex flex-col lg:flex-row gap-6 lg:gap-8">
+          <aside class="lg:w-80 shrink-0 space-y-5">
+            <div class="rounded-2xl bg-white/80 backdrop-blur-sm border border-brand-100 shadow-soft p-4 sm:p-5">
+              <p class="text-xs font-semibold uppercase tracking-wider text-brand-600 mb-3">Crop mode</p>
+              <div role="tablist" aria-label="Crop mode" class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-brand-50">
+                <button
+                  type="button"
+                  role="tab"
+                  id="tabAuto"
+                  class="mode-tab rounded-lg px-3 py-2.5 text-sm font-semibold text-brand-800 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                  aria-selected="true"
+                  aria-controls="panelAuto"
+                >
+                  Auto split
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tabManual"
+                  class="mode-tab rounded-lg px-3 py-2.5 text-sm font-semibold text-brand-800 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                  aria-selected="false"
+                  aria-controls="panelManual"
+                >
+                  Manual
+                </button>
+              </div>
+
+              <!-- Auto panel -->
+              <div id="panelAuto" role="tabpanel" class="mt-5 space-y-4">
+                <div>
+                  <label for="splitDirection" class="block text-sm font-semibold text-brand-900 mb-1.5">Split direction</label>
+                  <select
+                    id="splitDirection"
+                    class="w-full rounded-xl border border-brand-200 bg-white px-3 py-2.5 text-sm text-brand-900 cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-transparent"
+                  >
+                    <option value="grid">Grid (rows × columns)</option>
+                    <option value="horizontal">Horizontal strips</option>
+                    <option value="vertical">Vertical strips</option>
+                  </select>
+                </div>
+
+                <div id="gridControls" class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label for="rowsInput" class="block text-sm font-semibold text-brand-900 mb-1.5">Rows</label>
+                    <input
+                      id="rowsInput"
+                      type="number"
+                      min="1"
+                      max="20"
+                      value="2"
+                      class="w-full rounded-xl border border-brand-200 bg-white px-3 py-2.5 text-sm text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label for="colsInput" class="block text-sm font-semibold text-brand-900 mb-1.5">Columns</label>
+                    <input
+                      id="colsInput"
+                      type="number"
+                      min="1"
+                      max="20"
+                      value="2"
+                      class="w-full rounded-xl border border-brand-200 bg-white px-3 py-2.5 text-sm text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-transparent"
+                    />
+                  </div>
+                </div>
+
+                <div id="partsControl" class="hidden">
+                  <label for="partsInput" class="block text-sm font-semibold text-brand-900 mb-1.5">Number of parts</label>
+                  <input
+                    id="partsInput"
+                    type="number"
+                    min="2"
+                    max="40"
+                    value="4"
+                    class="w-full rounded-xl border border-brand-200 bg-white px-3 py-2.5 text-sm text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-transparent"
+                  />
+                </div>
+
+                <p id="autoHint" class="text-xs text-brand-800/60 leading-relaxed">
+                  Splits the image into a 2×2 grid of equal crops.
+                </p>
+              </div>
+
+              <!-- Manual panel -->
+              <div id="panelManual" role="tabpanel" class="mt-5 space-y-4 hidden">
+                <p class="text-sm text-brand-800/70 leading-relaxed">
+                  Drag on the image to draw crop boxes. Click a box to select it. Press Delete to remove.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    id="clearCropsBtn"
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-brand-200 bg-white px-3 py-2 text-sm font-semibold text-brand-800 hover:bg-brand-50 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                  >
+                    Clear all
+                  </button>
+                  <button
+                    type="button"
+                    id="undoCropBtn"
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-brand-200 bg-white px-3 py-2 text-sm font-semibold text-brand-800 hover:bg-brand-50 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                  >
+                    Undo last
+                  </button>
+                </div>
+                <div id="cropList" class="space-y-2 max-h-48 overflow-y-auto"></div>
+              </div>
+            </div>
+
+            <div class="rounded-2xl bg-white/80 backdrop-blur-sm border border-brand-100 shadow-soft p-4 sm:p-5 space-y-3">
+              <p class="text-xs font-semibold uppercase tracking-wider text-brand-600">Export</p>
+              <div>
+                <label for="formatSelect" class="block text-sm font-semibold text-brand-900 mb-1.5">Format</label>
+                <select
+                  id="formatSelect"
+                  class="w-full rounded-xl border border-brand-200 bg-white px-3 py-2.5 text-sm text-brand-900 cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-transparent"
+                >
+                  <option value="image/png">PNG</option>
+                  <option value="image/jpeg">JPEG</option>
+                  <option value="image/webp">WebP</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                id="downloadAllBtn"
+                class="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-accent-500 hover:bg-accent-600 text-white font-semibold px-4 py-3 cursor-pointer transition-colors duration-200 shadow-lg shadow-orange-500/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled
+              >
+                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                </svg>
+                Download ZIP
+              </button>
+              <p id="statusMsg" class="text-xs text-brand-800/60 min-h-[1.25rem]" role="status" aria-live="polite"></p>
+            </div>
+          </aside>
+
+          <!-- Canvas area -->
+          <div class="flex-1 min-w-0 space-y-5">
+            <div class="rounded-2xl bg-white/60 border border-brand-100 p-3 sm:p-4 overflow-auto">
+              <div class="crop-canvas-wrap mx-auto" id="canvasWrap">
+                <img id="sourceImage" alt="Source image for cropping" />
+                <canvas id="overlay" aria-label="Crop overlay"></canvas>
+              </div>
+            </div>
+
+            <!-- Previews -->
+            <div>
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="font-display text-lg font-medium text-brand-900">Crops</h2>
+                <span id="cropCount" class="text-sm font-semibold text-brand-600">0</span>
+              </div>
+              <div id="previewGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                <p id="emptyPreviews" class="col-span-full text-sm text-brand-800/50 py-8 text-center">
+                  Crops will appear here after you configure a split or draw regions.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="max-w-6xl mx-auto mt-12 pt-6 border-t border-brand-100/80 text-center text-sm text-brand-800/50">
+      MultiCropper — all processing happens in your browser. Nothing is uploaded.
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      const CROP_COLORS = [
+        '#0D9488', '#F97316', '#2563EB', '#DC2626',
+        '#7C3AED', '#DB2777', '#059669', '#CA8A04',
+      ];
+
+      const state = {
+        mode: 'auto',
+        image: null,
+        naturalWidth: 0,
+        naturalHeight: 0,
+        fileName: 'image',
+        manualCrops: [],
+        autoLabels: {},
+        activeCropId: null,
+        drawing: null,
+        dragging: null,
+      };
+
+      const els = {
+        uploadSection: document.getElementById('uploadSection'),
+        workspace: document.getElementById('workspace'),
+        dropZone: document.getElementById('dropZone'),
+        fileInput: document.getElementById('fileInput'),
+        resetBtn: document.getElementById('resetBtn'),
+        sourceImage: document.getElementById('sourceImage'),
+        overlay: document.getElementById('overlay'),
+        canvasWrap: document.getElementById('canvasWrap'),
+        tabAuto: document.getElementById('tabAuto'),
+        tabManual: document.getElementById('tabManual'),
+        panelAuto: document.getElementById('panelAuto'),
+        panelManual: document.getElementById('panelManual'),
+        splitDirection: document.getElementById('splitDirection'),
+        gridControls: document.getElementById('gridControls'),
+        partsControl: document.getElementById('partsControl'),
+        rowsInput: document.getElementById('rowsInput'),
+        colsInput: document.getElementById('colsInput'),
+        partsInput: document.getElementById('partsInput'),
+        autoHint: document.getElementById('autoHint'),
+        clearCropsBtn: document.getElementById('clearCropsBtn'),
+        undoCropBtn: document.getElementById('undoCropBtn'),
+        cropList: document.getElementById('cropList'),
+        formatSelect: document.getElementById('formatSelect'),
+        downloadAllBtn: document.getElementById('downloadAllBtn'),
+        statusMsg: document.getElementById('statusMsg'),
+        previewGrid: document.getElementById('previewGrid'),
+        emptyPreviews: document.getElementById('emptyPreviews'),
+        cropCount: document.getElementById('cropCount'),
+      };
+
+      const ctx = els.overlay.getContext('2d');
+
+      function setStatus(msg) {
+        els.statusMsg.textContent = msg || '';
+      }
+
+      function clamp(n, min, max) {
+        return Math.max(min, Math.min(max, n));
+      }
+
+      function nextId() {
+        return `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      }
+
+      function getDisplayScale() {
+        const rect = els.sourceImage.getBoundingClientRect();
+        return {
+          sx: state.naturalWidth / rect.width,
+          sy: state.naturalHeight / rect.height,
+          displayW: rect.width,
+          displayH: rect.height,
+        };
+      }
+
+      function syncOverlaySize() {
+        const rect = els.sourceImage.getBoundingClientRect();
+        if (rect.width < 1 || rect.height < 1) return;
+
+        const dpr = window.devicePixelRatio || 1;
+        const nextW = Math.max(1, Math.round(rect.width * dpr));
+        const nextH = Math.max(1, Math.round(rect.height * dpr));
+
+        // Only reset the bitmap when size actually changes (avoids resize feedback loops).
+        if (els.overlay.width !== nextW || els.overlay.height !== nextH) {
+          els.overlay.width = nextW;
+          els.overlay.height = nextH;
+        }
+        // Keep display size via CSS (inset:0 / 100%) — do not set inline width/height.
+        els.overlay.style.width = '';
+        els.overlay.style.height = '';
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawOverlay();
+      }
+
+      function pointerToNatural(e) {
+        const rect = els.overlay.getBoundingClientRect();
+        const { sx, sy } = getDisplayScale();
+        const x = clamp((e.clientX - rect.left) * sx, 0, state.naturalWidth);
+        const y = clamp((e.clientY - rect.top) * sy, 0, state.naturalHeight);
+        return { x, y };
+      }
+
+      function normalizeRect(x1, y1, x2, y2) {
+        const left = Math.min(x1, x2);
+        const top = Math.min(y1, y2);
+        const right = Math.max(x1, x2);
+        const bottom = Math.max(y1, y2);
+        return {
+          x: Math.round(left),
+          y: Math.round(top),
+          w: Math.round(right - left),
+          h: Math.round(bottom - top),
+        };
+      }
+
+      function getAutoCrops() {
+        if (!state.image) return [];
+        const W = state.naturalWidth;
+        const H = state.naturalHeight;
+        const dir = els.splitDirection.value;
+        const crops = [];
+
+        if (dir === 'grid') {
+          const rows = clamp(parseInt(els.rowsInput.value, 10) || 1, 1, 20);
+          const cols = clamp(parseInt(els.colsInput.value, 10) || 1, 1, 20);
+          const cellW = W / cols;
+          const cellH = H / rows;
+          let i = 1;
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const x = Math.round(c * cellW);
+              const y = Math.round(r * cellH);
+              const x2 = Math.round((c + 1) * cellW);
+              const y2 = Math.round((r + 1) * cellH);
+              crops.push({
+                id: `auto_${i}`,
+                label: state.autoLabels[`auto_${i}`] || `Crop ${i}`,
+                x,
+                y,
+                w: x2 - x,
+                h: y2 - y,
+              });
+              i++;
+            }
+          }
+        } else {
+          const parts = clamp(parseInt(els.partsInput.value, 10) || 2, 2, 40);
+          if (dir === 'horizontal') {
+            const cellH = H / parts;
+            for (let i = 0; i < parts; i++) {
+              const y = Math.round(i * cellH);
+              const y2 = Math.round((i + 1) * cellH);
+              crops.push({
+                id: `auto_${i + 1}`,
+                label: state.autoLabels[`auto_${i + 1}`] || `Crop ${i + 1}`,
+                x: 0,
+                y,
+                w: W,
+                h: y2 - y,
+              });
+            }
+          } else {
+            const cellW = W / parts;
+            for (let i = 0; i < parts; i++) {
+              const x = Math.round(i * cellW);
+              const x2 = Math.round((i + 1) * cellW);
+              crops.push({
+                id: `auto_${i + 1}`,
+                label: state.autoLabels[`auto_${i + 1}`] || `Crop ${i + 1}`,
+                x,
+                y: 0,
+                w: x2 - x,
+                h: H,
+              });
+            }
+          }
+        }
+        return crops;
+      }
+
+      function getActiveCrops() {
+        return state.mode === 'auto' ? getAutoCrops() : state.manualCrops;
+      }
+
+      function colorForIndex(i) {
+        return CROP_COLORS[i % CROP_COLORS.length];
+      }
+
+      function drawOverlay() {
+        const { displayW, displayH, sx, sy } = getDisplayScale();
+        ctx.clearRect(0, 0, displayW, displayH);
+
+        const crops = getActiveCrops();
+        let drawingCrop = null;
+
+        if (state.drawing) {
+          drawingCrop = normalizeRect(
+            state.drawing.startX,
+            state.drawing.startY,
+            state.drawing.curX,
+            state.drawing.curY
+          );
+        }
+
+        const all = drawingCrop && drawingCrop.w > 2 && drawingCrop.h > 2
+          ? [...crops, { ...drawingCrop, id: '_drawing', label: 'New' }]
+          : crops;
+
+        if (all.length) {
+          // Dim the whole canvas, then punch holes so the real <img> shows through
+          // at its true display size (avoids zoomed redraw artifacts).
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+          ctx.fillRect(0, 0, displayW, displayH);
+
+          ctx.globalCompositeOperation = 'destination-out';
+          all.forEach((crop) => {
+            const dx = crop.x / sx;
+            const dy = crop.y / sy;
+            const dw = crop.w / sx;
+            const dh = crop.h / sy;
+            ctx.fillRect(dx, dy, dw, dh);
+          });
+          ctx.globalCompositeOperation = 'source-over';
+
+          all.forEach((crop, i) => {
+            const dx = crop.x / sx;
+            const dy = crop.y / sy;
+            const dw = crop.w / sx;
+            const dh = crop.h / sy;
+            const color = colorForIndex(i);
+            const isActive = crop.id === state.activeCropId || crop.id === '_drawing';
+
+            ctx.strokeStyle = color;
+            ctx.lineWidth = isActive ? 2.5 : 1.75;
+            ctx.setLineDash(crop.id === '_drawing' ? [6, 4] : []);
+            ctx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
+            ctx.setLineDash([]);
+
+            const label = String(i + 1);
+            ctx.font = '600 12px Nunito, sans-serif';
+            const tw = ctx.measureText(label).width;
+            const padX = 6;
+            const bx = dx + 6;
+            const by = dy + 6;
+            const bw = tw + padX * 2;
+            const bh = 18;
+            ctx.fillStyle = color;
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.fillStyle = '#fff';
+            ctx.fillText(label, bx + padX, by + 13);
+          });
+        }
+      }
+
+      function cropToCanvas(crop) {
+        const canvas = document.createElement('canvas');
+        canvas.width = crop.w;
+        canvas.height = crop.h;
+        const c = canvas.getContext('2d');
+        c.drawImage(
+          state.image,
+          crop.x, crop.y, crop.w, crop.h,
+          0, 0, crop.w, crop.h
+        );
+        return canvas;
+      }
+
+      function extForMime(mime) {
+        if (mime === 'image/jpeg') return 'jpg';
+        if (mime === 'image/webp') return 'webp';
+        return 'png';
+      }
+
+      function defaultCropLabel(index) {
+        return `Crop ${index + 1}`;
+      }
+
+      function sanitizeFileName(name) {
+        const cleaned = String(name || '')
+          .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .replace(/^\.+/, '')
+          .slice(0, 80);
+        return cleaned || 'Crop';
+      }
+
+      function uniqueZipName(baseName, ext, used) {
+        let candidate = `${baseName}.${ext}`;
+        let n = 2;
+        while (used.has(candidate.toLowerCase())) {
+          candidate = `${baseName}_${n}.${ext}`;
+          n += 1;
+        }
+        used.add(candidate.toLowerCase());
+        return candidate;
+      }
+
+      function setCropLabel(id, value, index) {
+        const label = String(value || '').trim() || defaultCropLabel(index);
+        if (state.mode === 'manual') {
+          const crop = state.manualCrops.find((c) => c.id === id);
+          if (crop) crop.label = label;
+        } else {
+          state.autoLabels[id] = label;
+        }
+        return label;
+      }
+
+      function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+
+      function canvasToBlob(canvas, mime) {
+        return new Promise((resolve) => {
+          const quality = mime === 'image/jpeg' ? 0.92 : undefined;
+          canvas.toBlob((blob) => resolve(blob), mime, quality);
+        });
+      }
+
+      async function renderPreviews() {
+        const crops = getActiveCrops().filter((c) => c.w > 0 && c.h > 0);
+        els.cropCount.textContent = String(crops.length);
+        els.downloadAllBtn.disabled = crops.length === 0;
+
+        els.previewGrid.querySelectorAll('.preview-item').forEach((n) => n.remove());
+
+        if (!crops.length) {
+          els.emptyPreviews.classList.remove('hidden');
+          return;
+        }
+        els.emptyPreviews.classList.add('hidden');
+
+        const mime = els.formatSelect.value;
+
+        crops.forEach((crop, i) => {
+          const canvas = cropToCanvas(crop);
+          const color = colorForIndex(i);
+          const safeLabel = crop.label.replace(/"/g, '&quot;');
+
+          const item = document.createElement('div');
+          item.className = 'preview-item preview-thumb rounded-xl border border-brand-100 bg-white overflow-hidden fade-in';
+          item.innerHTML = `
+            <div class="aspect-square bg-slate-100 flex items-center justify-center overflow-hidden ${state.mode === 'manual' ? 'cursor-pointer' : ''}">
+              <img alt="${safeLabel}" class="max-w-full max-h-full object-contain pointer-events-none" />
+            </div>
+            <div class="px-2.5 py-2 space-y-1.5 border-t border-brand-50">
+              <label class="block">
+                <span class="sr-only">Rename crop ${i + 1}</span>
+                <input
+                  type="text"
+                  value="${safeLabel}"
+                  placeholder="${defaultCropLabel(i)}"
+                  class="crop-name w-full rounded-lg border border-brand-100 bg-brand-50/50 px-2 py-1.5 text-xs font-semibold text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-transparent"
+                />
+              </label>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-semibold" style="color:${color}">#${i + 1}</span>
+                <button type="button" class="dl-one text-xs font-bold text-accent-600 hover:text-accent-500 cursor-pointer shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 rounded">
+                  Save
+                </button>
+              </div>
+            </div>
+          `;
+          const img = item.querySelector('img');
+          img.src = canvas.toDataURL('image/png');
+
+          const nameInput = item.querySelector('.crop-name');
+          nameInput.addEventListener('click', (e) => e.stopPropagation());
+          nameInput.addEventListener('change', (e) => {
+            const label = setCropLabel(crop.id, e.target.value, i);
+            e.target.value = label;
+            img.alt = label;
+            if (state.mode === 'manual') renderCropList();
+          });
+          nameInput.addEventListener('blur', (e) => {
+            const label = setCropLabel(crop.id, e.target.value, i);
+            e.target.value = label;
+          });
+
+          item.querySelector('.dl-one').addEventListener('click', async (e) => {
+            e.stopPropagation();
+            const label = setCropLabel(crop.id, nameInput.value, i);
+            nameInput.value = label;
+            const blob = await canvasToBlob(canvas, mime);
+            downloadBlob(blob, `${sanitizeFileName(label)}.${extForMime(mime)}`);
+            setStatus(`Saved ${label}`);
+          });
+
+          if (state.mode === 'manual') {
+            item.querySelector('.aspect-square').addEventListener('click', () => {
+              state.activeCropId = crop.id;
+              renderCropList();
+              drawOverlay();
+            });
+          }
+
+          els.previewGrid.appendChild(item);
+        });
+      }
+
+      function renderCropList() {
+        els.cropList.innerHTML = '';
+        if (!state.manualCrops.length) {
+          els.cropList.innerHTML = `<p class="text-xs text-brand-800/50">No regions yet — draw on the image.</p>`;
+          return;
+        }
+
+        state.manualCrops.forEach((crop, i) => {
+          const color = colorForIndex(i);
+          const chip = document.createElement('div');
+          chip.className = `crop-chip flex items-center gap-2 rounded-xl border border-brand-100 bg-white px-2.5 py-2 cursor-pointer ${
+            state.activeCropId === crop.id ? 'active' : ''
+          }`;
+          chip.innerHTML = `
+            <span class="flex h-6 w-6 items-center justify-center rounded-md text-white text-xs font-bold shrink-0" style="background:${color}">${i + 1}</span>
+            <input
+              type="text"
+              value="${crop.label.replace(/"/g, '&quot;')}"
+              aria-label="Crop name ${i + 1}"
+              class="flex-1 min-w-0 bg-transparent text-sm font-semibold text-brand-900 focus:outline-none focus:ring-1 focus:ring-brand-500 rounded px-1"
+            />
+            <span class="text-[10px] text-brand-800/45 shrink-0">${crop.w}×${crop.h}</span>
+            <button type="button" class="remove-crop p-1 rounded-md text-brand-800/50 hover:text-red-600 hover:bg-red-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500" aria-label="Remove crop ${i + 1}">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          `;
+
+          chip.addEventListener('click', (e) => {
+            if (e.target.closest('button') || e.target.tagName === 'INPUT') return;
+            state.activeCropId = crop.id;
+            renderCropList();
+            drawOverlay();
+          });
+
+          chip.querySelector('input').addEventListener('change', (e) => {
+            const label = setCropLabel(crop.id, e.target.value, i);
+            e.target.value = label;
+            renderPreviews();
+          });
+          chip.querySelector('input').addEventListener('blur', (e) => {
+            const label = setCropLabel(crop.id, e.target.value, i);
+            e.target.value = label;
+          });
+
+          chip.querySelector('.remove-crop').addEventListener('click', () => {
+            state.manualCrops = state.manualCrops.filter((c) => c.id !== crop.id);
+            if (state.activeCropId === crop.id) state.activeCropId = null;
+            refreshManual();
+          });
+
+          els.cropList.appendChild(chip);
+        });
+      }
+
+      function updateAutoHint() {
+        const dir = els.splitDirection.value;
+        if (dir === 'grid') {
+          const r = els.rowsInput.value;
+          const c = els.colsInput.value;
+          els.autoHint.textContent = `Splits the image into a ${r}×${c} grid of equal crops (${r * c} total).`;
+          els.gridControls.classList.remove('hidden');
+          els.partsControl.classList.add('hidden');
+        } else if (dir === 'horizontal') {
+          els.autoHint.textContent = `Splits into ${els.partsInput.value} equal horizontal strips (top to bottom).`;
+          els.gridControls.classList.add('hidden');
+          els.partsControl.classList.remove('hidden');
+        } else {
+          els.autoHint.textContent = `Splits into ${els.partsInput.value} equal vertical strips (left to right).`;
+          els.gridControls.classList.add('hidden');
+          els.partsControl.classList.remove('hidden');
+        }
+      }
+
+      function refreshAuto() {
+        updateAutoHint();
+        drawOverlay();
+        renderPreviews();
+      }
+
+      function refreshManual() {
+        renderCropList();
+        drawOverlay();
+        renderPreviews();
+      }
+
+      function setMode(mode) {
+        state.mode = mode;
+        const isAuto = mode === 'auto';
+        els.tabAuto.setAttribute('aria-selected', String(isAuto));
+        els.tabManual.setAttribute('aria-selected', String(!isAuto));
+        els.panelAuto.classList.toggle('hidden', !isAuto);
+        els.panelManual.classList.toggle('hidden', isAuto);
+        els.overlay.classList.toggle('readonly', isAuto);
+        els.overlay.style.cursor = isAuto ? 'default' : 'crosshair';
+
+        if (isAuto) refreshAuto();
+        else refreshManual();
+      }
+
+      function loadImage(file) {
+        if (!file || !file.type.startsWith('image/')) {
+          setStatus('Please choose a valid image file.');
+          return;
+        }
+
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          state.image = img;
+          state.naturalWidth = img.naturalWidth;
+          state.naturalHeight = img.naturalHeight;
+          state.fileName = file.name || 'image';
+          state.manualCrops = [];
+          state.autoLabels = {};
+          state.activeCropId = null;
+          state.drawing = null;
+
+          els.sourceImage.src = url;
+          els.uploadSection.classList.add('hidden');
+          els.workspace.classList.remove('hidden');
+          els.resetBtn.classList.remove('hidden');
+          setStatus(`${img.naturalWidth}×${img.naturalHeight} · ${file.name}`);
+
+          requestAnimationFrame(() => {
+            syncOverlaySize();
+            setMode(state.mode);
+          });
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          setStatus('Could not load that image.');
+        };
+        img.src = url;
+      }
+
+      function resetApp() {
+        if (els.sourceImage.src.startsWith('blob:')) {
+          URL.revokeObjectURL(els.sourceImage.src);
+        }
+        state.image = null;
+        state.manualCrops = [];
+        state.autoLabels = {};
+        state.activeCropId = null;
+        state.drawing = null;
+        els.fileInput.value = '';
+        els.workspace.classList.add('hidden');
+        els.uploadSection.classList.remove('hidden');
+        els.resetBtn.classList.add('hidden');
+        els.previewGrid.querySelectorAll('.preview-item').forEach((n) => n.remove());
+        els.emptyPreviews.classList.remove('hidden');
+        els.cropCount.textContent = '0';
+        els.downloadAllBtn.disabled = true;
+        setStatus('');
+      }
+
+      function hitTestCrop(nx, ny) {
+        for (let i = state.manualCrops.length - 1; i >= 0; i--) {
+          const c = state.manualCrops[i];
+          if (nx >= c.x && nx <= c.x + c.w && ny >= c.y && ny <= c.y + c.h) {
+            return c;
+          }
+        }
+        return null;
+      }
+
+      // Upload handlers
+      els.fileInput.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (file) loadImage(file);
+      });
+
+      ['dragenter', 'dragover'].forEach((evt) => {
+        els.dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          els.dropZone.classList.add('is-dragover');
+        });
+      });
+
+      ['dragleave', 'drop'].forEach((evt) => {
+        els.dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          els.dropZone.classList.remove('is-dragover');
+        });
+      });
+
+      els.dropZone.addEventListener('drop', (e) => {
+        const file = e.dataTransfer?.files?.[0];
+        if (file) loadImage(file);
+      });
+
+      els.resetBtn.addEventListener('click', resetApp);
+
+      // Mode tabs
+      els.tabAuto.addEventListener('click', () => setMode('auto'));
+      els.tabManual.addEventListener('click', () => setMode('manual'));
+
+      // Auto controls
+      [els.splitDirection, els.rowsInput, els.colsInput, els.partsInput].forEach((el) => {
+        el.addEventListener('input', () => {
+          if (state.mode === 'auto') refreshAuto();
+          else updateAutoHint();
+        });
+      });
+
+      els.formatSelect.addEventListener('change', () => {
+        if (state.image) renderPreviews();
+      });
+
+      // Manual drawing
+      els.overlay.addEventListener('pointerdown', (e) => {
+        if (state.mode !== 'manual' || !state.image) return;
+        e.preventDefault();
+        els.overlay.setPointerCapture(e.pointerId);
+        const { x, y } = pointerToNatural(e);
+
+        const hit = hitTestCrop(x, y);
+        if (hit && !e.shiftKey) {
+          state.activeCropId = hit.id;
+          state.dragging = {
+            id: hit.id,
+            offsetX: x - hit.x,
+            offsetY: y - hit.y,
+          };
+          refreshManual();
+          return;
+        }
+
+        state.drawing = { startX: x, startY: y, curX: x, curY: y };
+        state.activeCropId = null;
+        drawOverlay();
+      });
+
+      els.overlay.addEventListener('pointermove', (e) => {
+        if (state.mode !== 'manual') return;
+
+        if (state.dragging) {
+          const { x, y } = pointerToNatural(e);
+          const crop = state.manualCrops.find((c) => c.id === state.dragging.id);
+          if (!crop) return;
+          crop.x = clamp(Math.round(x - state.dragging.offsetX), 0, state.naturalWidth - crop.w);
+          crop.y = clamp(Math.round(y - state.dragging.offsetY), 0, state.naturalHeight - crop.h);
+          drawOverlay();
+          return;
+        }
+
+        if (!state.drawing) return;
+        const { x, y } = pointerToNatural(e);
+        state.drawing.curX = x;
+        state.drawing.curY = y;
+        drawOverlay();
+      });
+
+      function endPointer(e) {
+        if (state.dragging) {
+          state.dragging = null;
+          refreshManual();
+          return;
+        }
+
+        if (!state.drawing) return;
+        const { x, y } = pointerToNatural(e);
+        const rect = normalizeRect(
+          state.drawing.startX,
+          state.drawing.startY,
+          x,
+          y
+        );
+        state.drawing = null;
+
+        if (rect.w >= 8 && rect.h >= 8) {
+          const n = state.manualCrops.length + 1;
+          const crop = {
+            id: nextId(),
+            label: `Crop ${n}`,
+            ...rect,
+          };
+          state.manualCrops.push(crop);
+          state.activeCropId = crop.id;
+          setStatus(`Added ${crop.label} (${crop.w}×${crop.h})`);
+        }
+        refreshManual();
+      }
+
+      els.overlay.addEventListener('pointerup', endPointer);
+      els.overlay.addEventListener('pointercancel', () => {
+        state.drawing = null;
+        state.dragging = null;
+        drawOverlay();
+      });
+
+      els.clearCropsBtn.addEventListener('click', () => {
+        state.manualCrops = [];
+        state.activeCropId = null;
+        setStatus('Cleared all regions');
+        refreshManual();
+      });
+
+      els.undoCropBtn.addEventListener('click', () => {
+        if (!state.manualCrops.length) return;
+        const removed = state.manualCrops.pop();
+        if (state.activeCropId === removed.id) state.activeCropId = null;
+        setStatus(`Removed ${removed.label}`);
+        refreshManual();
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (state.mode !== 'manual') return;
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          const tag = document.activeElement?.tagName;
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+          if (!state.activeCropId) return;
+          e.preventDefault();
+          state.manualCrops = state.manualCrops.filter((c) => c.id !== state.activeCropId);
+          state.activeCropId = null;
+          refreshManual();
+        }
+      });
+
+      els.downloadAllBtn.addEventListener('click', async () => {
+        const crops = getActiveCrops().filter((c) => c.w > 0 && c.h > 0);
+        if (!crops.length) return;
+
+        if (typeof JSZip === 'undefined') {
+          setStatus('ZIP library failed to load. Check your connection and refresh.');
+          return;
+        }
+
+        // Sync any in-progress rename inputs before packaging.
+        els.previewGrid.querySelectorAll('.preview-item').forEach((item, i) => {
+          const input = item.querySelector('.crop-name');
+          const crop = crops[i];
+          if (input && crop) {
+            crop.label = setCropLabel(crop.id, input.value, i);
+            input.value = crop.label;
+          }
+        });
+
+        const mime = els.formatSelect.value;
+        const ext = extForMime(mime);
+        const base = sanitizeFileName(state.fileName.replace(/\.[^.]+$/, '') || 'image');
+
+        els.downloadAllBtn.disabled = true;
+        setStatus('Building ZIP…');
+
+        try {
+          const zip = new JSZip();
+          const usedNames = new Set();
+
+          for (let i = 0; i < crops.length; i++) {
+            const crop = crops[i];
+            const label = (crop.label && crop.label.trim()) || defaultCropLabel(i);
+            const canvas = cropToCanvas(crop);
+            const blob = await canvasToBlob(canvas, mime);
+            if (!blob) throw new Error('Could not encode a crop');
+            const fileName = uniqueZipName(sanitizeFileName(label), ext, usedNames);
+            zip.file(fileName, blob);
+          }
+
+          const zipBlob = await zip.generateAsync({ type: 'blob' });
+          downloadBlob(zipBlob, `${base}_crops.zip`);
+          setStatus(`Downloaded ZIP with ${crops.length} crop${crops.length === 1 ? '' : 's'}`);
+        } catch (err) {
+          console.error(err);
+          setStatus('Could not create ZIP. Try again.');
+        } finally {
+          els.downloadAllBtn.disabled = false;
+        }
+      });
+
+      window.addEventListener('resize', () => {
+        if (state.image) syncOverlaySize();
+      });
+
+      if ('ResizeObserver' in window) {
+        new ResizeObserver(() => {
+          if (state.image) syncOverlaySize();
+        }).observe(els.sourceImage);
+      }
+
+      updateAutoHint();
+    })();
+  </script>
+</body>
+</html>
