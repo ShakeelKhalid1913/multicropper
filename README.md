@@ -2,7 +2,7 @@
 
 A simple browser tool to crop **one image into many**. Upload a single image, split it automatically or draw your own regions, rename each crop, and download everything as a ZIP.
 
-**Live demo:** *(enabled after GitHub Pages is set up)*
+**Live demo:** [https://shakeelkhalid1913.github.io/multicropper/](https://shakeelkhalid1913.github.io/multicropper/)
 
 ## Features
 
@@ -18,7 +18,7 @@ A simple browser tool to crop **one image into many**. Upload a single image, sp
 
 ## Usage
 
-1. Open [the live site](#) or open `index.html` locally in a browser.
+1. Open the [live demo](https://shakeelkhalid1913.github.io/multicropper/) or open `index.html` locally in a browser.
 2. Drop or select an image.
 3. Choose **Auto split** or **Manual**.
 4. Optionally rename crops in the preview cards.
